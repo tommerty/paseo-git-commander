@@ -1,0 +1,9 @@
+{
+  "id": "git-commander",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.21.5"
+  },
+  "name": "Git Commander",
+  "description": "Fetch, pull, push and sync from the workspace header"
+}

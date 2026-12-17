@@ -5,13 +5,19 @@ import { useState } from "react";
 import {
   commitRpc,
   discardRpc,
+  generateRpc,
   remoteRpc,
   stashRpc,
   switchRpc,
   undoRpc,
+  type ChangedFile,
+  type GeneratedMessage,
+  type GitStatus,
   type Outcome,
   type RemoteAction,
 } from "../shared/contracts";
+import { changesKey, filesToDescribe } from "./auto-message";
+import { untilDone } from "./long-request";
 import { getState, setState, type Notice } from "./store";
 
 export interface Confirm {
@@ -32,6 +38,7 @@ export function useGit(workspaceId: string) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const callRemote = useRpc(remoteRpc);
   const callCommit = useRpc(commitRpc);
+  const callGenerate = useRpc(generateRpc);
   const callUndo = useRpc(undoRpc);
   const callDiscard = useRpc(discardRpc);
   const callSwitch = useRpc(switchRpc);
@@ -70,7 +77,7 @@ export function useGit(workspaceId: string) {
 
   function remote(action: RemoteAction) {
     const task = () =>
-      void run(action, () => callRemote({ workspaceId, action }), { remote: action });
+      void run(action, () => untilDone(callRemote, { workspaceId, action }), { remote: action });
     if (action === "abort")
       setConfirm({
         title: "Abort?",
@@ -82,6 +89,34 @@ export function useGit(workspaceId: string) {
     else task();
   }
 
+  async function generate(files: readonly ChangedFile[], amend: boolean, automatic = false) {
+    const key = changesKey(files, amend);
+    const paths = files.map((file) => file.path);
+    const { message: before } = getState(workspaceId);
+    setState(workspaceId, { generating: true, generatedFor: key, ...(automatic ? {} : { notice: null }) });
+    let result: GeneratedMessage;
+    try {
+      result = await untilDone(callGenerate, { workspaceId, paths, amend });
+    } catch (error) {
+      result = { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+    }
+    setState(workspaceId, { generating: false });
+    const now = getState(workspaceId);
+    // Committed, or switched to or from amending, while it ran.
+    if (now.generatedFor !== key || now.amend !== amend) return;
+    if (result.kind === "failed") {
+      // Nobody asked for this one, so don't cover the files with the reasons.
+      if (automatic)
+        toast.show("Couldn't write a commit message. Press Generate to see why.", { variant: "error" });
+      else setState(workspaceId, { notice: { outcome: result } });
+      return;
+    }
+    // Typing while it runs means the user would rather write it.
+    if (now.message !== before) return;
+    setState(workspaceId, { message: result.message, generated: result.message });
+    if (!automatic) toast.show(`Written by ${result.model}`, { variant: "success" });
+  }
+
   return {
     busy,
     confirm,
@@ -89,8 +124,38 @@ export function useGit(workspaceId: string) {
     remote,
     async commit(paths: string[]) {
       const { message, amend } = getState(workspaceId);
-      const ok = await run("commit", () => callCommit({ workspaceId, paths, message, amend }));
-      if (ok) setState(workspaceId, { message: "", amend: false, unticked: new Set() });
+      const ok = await run("commit", () =>
+        untilDone(callCommit, { workspaceId, paths, message, amend }),
+      );
+      if (ok) setState(workspaceId, {
+          message: "",
+          generated: "",
+          generatedFor: "",
+          amend: false,
+          unticked: new Set(),
+        });
+    },
+    /** Writes a message as the dropdown opens, if there is anything to write. */
+    generateOnOpen(status: GitStatus) {
+      const files = filesToDescribe(status, getState(workspaceId));
+      if (files) void generate(files, false, true);
+    },
+    setAmend(amend: boolean) {
+      const { message, generated } = getState(workspaceId);
+      // An empty box keeps the last commit's message, so a generated one must not replace it.
+      if (amend && message === generated) setState(workspaceId, { amend, message: "" });
+      else setState(workspaceId, { amend, message: amend ? message : message || generated });
+    },
+    generate(files: readonly ChangedFile[], amend: boolean) {
+      const before = getState(workspaceId);
+      if (before.message.trim() && before.message !== before.generated)
+        setConfirm({
+          title: "Replace your message?",
+          detail: "The commit message you typed is replaced by a generated one.",
+          label: "Replace",
+          onConfirm: () => void generate(files, amend),
+        });
+      else void generate(files, amend);
     },
     undo(sha: string) {
       void run("undo", async () => {
@@ -118,7 +183,7 @@ export function useGit(workspaceId: string) {
     ) {
       const { create = false, stash = false } = options;
       const task = () =>
-        void run("switch", () => callSwitch({ workspaceId, ...target, create, stash }), {
+        void run("switch", () => untilDone(callSwitch, { workspaceId, ...target, create, stash }), {
           switchTo: target,
         });
       // A new branch starts from the current commit, so no file changes.
@@ -143,7 +208,7 @@ export function useGit(workspaceId: string) {
           action,
           async () => {
             const saved = await callStash({ workspaceId, action: "save", sha: null });
-            return saved.kind === "done" ? callRemote({ workspaceId, action }) : saved;
+            return saved.kind === "done" ? untilDone(callRemote, { workspaceId, action }) : saved;
           },
           { remote: action },
         ),

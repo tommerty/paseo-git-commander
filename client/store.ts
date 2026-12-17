@@ -13,6 +13,12 @@ export interface Notice {
 export interface WorkspaceState {
   tab: Tab;
   message: string;
+  /** The last message a model wrote, to tell it from one typed by hand. */
+  generated: string;
+  /** The changes a model last wrote about, or tried to. Empty after a commit. See `changesKey`. */
+  generatedFor: string;
+  /** A model is writing. It goes on while the dropdown is closed. */
+  generating: boolean;
   amend: boolean;
   unticked: ReadonlySet<string>;
   notice: Notice | null;
@@ -21,6 +27,9 @@ export interface WorkspaceState {
 const INITIAL: WorkspaceState = {
   tab: "changes",
   message: "",
+  generated: "",
+  generatedFor: "",
+  generating: false,
   amend: false,
   unticked: new Set(),
   notice: null,

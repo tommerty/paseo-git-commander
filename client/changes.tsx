@@ -82,7 +82,7 @@ interface ChangesProps {
 export function Changes({ theme, workspaceId, status, stashes, git, onOpenDiff }: ChangesProps) {
   const { colors } = theme;
   const { sm, base } = sizes(theme);
-  const { message, amend: wantsAmend, unticked } = useWorkspaceState(workspaceId);
+  const { message, amend: wantsAmend, unticked, generating } = useWorkspaceState(workspaceId);
   const { files, inProgress, branch } = status;
   const ticked = files.filter((file) => !unticked.has(file.path));
   const amend = wantsAmend && status.lastCommitUnpushed && !inProgress;
@@ -187,13 +187,13 @@ export function Changes({ theme, workspaceId, status, stashes, git, onOpenDiff }
         <View style={{ gap: 8, padding: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
           <TextInput
             accessibilityLabel="Commit message"
-            placeholder={merging || amend ? "Message (empty keeps the current one)" : "Commit message"}
+            placeholder={generating ? "Writing a message… or type your own" : merging || amend ? "Message (empty keeps the current one)" : "Commit message"}
             placeholderTextColor={colors.foregroundMuted}
             multiline
             value={message}
             onChangeText={(text) => setState(workspaceId, { message: text })}
             style={{
-              height: 48,
+              height: message.includes("\n") ? 96 : 48,
               paddingHorizontal: 8,
               paddingVertical: 6,
               borderWidth: 1,
@@ -205,18 +205,29 @@ export function Changes({ theme, workspaceId, status, stashes, git, onOpenDiff }
               textAlignVertical: "top",
             }}
           />
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <View style={{ flex: 1 }}>
               {status.lastCommitUnpushed && !inProgress ? (
                 <Checkbox
                   theme={theme}
                   showLabel
                   checked={amend}
-                  label="Amend last commit"
-                  onChange={(checked) => setState(workspaceId, { amend: checked })}
+                  label="Amend"
+                  onChange={git.setAmend}
                 />
               ) : null}
             </View>
+            {merging ? null : (
+              <Button
+                theme={theme}
+                icon="Sparkles"
+                label="Generate"
+                accessibilityLabel="Generate a commit message from the ticked files"
+                busy={generating}
+                disabled={working || (ticked.length === 0 && !amend)}
+                onPress={() => git.generate(ticked, amend)}
+              />
+            )}
             <Button
               theme={theme}
               tone="primary"

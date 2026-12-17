@@ -28,4 +28,7 @@ The tests run real Git against throwaway repositories in the temp folder.
 | `client/` | The dropdown |
 | `server/git.ts` | The only file that runs Git |
 | `server/sync.ts` | Pull, push, sync and conflict checks |
+| `server/message.ts` | Generated commit messages |
+| `server/models.ts` | Which provider and model writes them |
+| `server/jobs.ts` | Keeps requests alive past Paseo's 30-second limit |
 | `shared/` | Request contracts and settings |

@@ -1,5 +1,5 @@
 import { defineRpc } from "@getpaseo/plugin";
-import { z } from "zod";
+import { z, type ZodType } from "zod";
 
 const workspace = z.object({ workspaceId: z.string().min(1) });
 
@@ -49,6 +49,13 @@ export const outcomeSchema = z.discriminatedUnion("kind", [
 ]);
 export type Outcome = z.infer<typeof outcomeSchema>;
 
+/**
+ * For work that can outlast a request, such as a signature waiting for approval. A null result
+ * means it is still running: send the same job ID again.
+ */
+const jobInput = workspace.extend({ job: z.string().min(1) });
+const jobOutput = <Result extends ZodType>(result: Result) => z.object({ result: result.nullable() });
+
 export const statusRpc = defineRpc({ name: "git.status", input: workspace, output: statusSchema });
 
 /** Tells the daemon half an app is here, which starts auto-fetch. */
@@ -60,21 +67,34 @@ export const startRpc = defineRpc({
 
 export const remoteRpc = defineRpc({
   name: "git.remote",
-  input: workspace.extend({
+  input: jobInput.extend({
     action: z.enum(["fetch", "pull", "push", "sync", "mergeAndResolve", "abort"]),
   }),
-  output: outcomeSchema,
+  output: jobOutput(outcomeSchema),
 });
 export type RemoteAction = z.infer<typeof remoteRpc.input>["action"];
 
 export const commitRpc = defineRpc({
   name: "git.commit",
-  input: workspace.extend({
+  input: jobInput.extend({
     paths: z.array(z.string()),
     message: z.string(),
     amend: z.boolean(),
   }),
-  output: outcomeSchema,
+  output: jobOutput(outcomeSchema),
+});
+
+const generatedMessageSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("done"), message: z.string(), model: z.string() }),
+  z.object({ kind: z.literal("failed"), message: z.string() }),
+]);
+export type GeneratedMessage = z.infer<typeof generatedMessageSchema>;
+
+/** Writes a commit message with one of the host's models. Commits nothing. */
+export const generateRpc = defineRpc({
+  name: "git.generate",
+  input: jobInput.extend({ paths: z.array(z.string()), amend: z.boolean() }),
+  output: jobOutput(generatedMessageSchema),
 });
 
 export const undoRpc = defineRpc({
@@ -122,13 +142,13 @@ export const branchesRpc = defineRpc({
 
 export const switchRpc = defineRpc({
   name: "git.switch",
-  input: workspace.extend({
+  input: jobInput.extend({
     name: z.string().min(1),
     remote: z.string().nullable(),
     create: z.boolean(),
     stash: z.boolean(),
   }),
-  output: outcomeSchema,
+  output: jobOutput(outcomeSchema),
 });
 
 export const stashSchema = z.object({

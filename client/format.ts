@@ -35,18 +35,17 @@ export interface Primary {
   icon: string;
 }
 
-/** The next useful step for this branch. */
-export function primaryAction(status: GitStatus): Primary {
+/** The next useful step for this branch, or null when there is nothing to do. */
+export function primaryAction(status: GitStatus): Primary | null {
   const { branch, hasCommits, hasRemote, remoteBranch, ahead, behind, inProgress } = status;
   if (inProgress === "merge" || inProgress === "rebase")
     return { action: "abort", label: `Abort ${inProgress}`, icon: "X" };
-  const fetch: Primary = { action: "fetch", label: "Fetch", icon: "RefreshCw" };
-  if (!branch || !hasCommits || !hasRemote || inProgress) return fetch;
+  if (!branch || !hasCommits || !hasRemote || inProgress) return null;
   if (!remoteBranch) return { action: "push", label: "Publish branch", icon: "CloudUpload" };
   if (ahead > 0 && behind > 0)
     return { action: "sync", label: `Sync: pull ${behind}, then push ${ahead}`, icon: "ArrowDownUp" };
   if (behind > 0)
     return { action: "pull", label: `Pull ${plural(behind, "commit")}`, icon: "ArrowDown" };
   if (ahead > 0) return { action: "push", label: `Push ${plural(ahead, "commit")}`, icon: "ArrowUp" };
-  return fetch;
+  return null;
 }

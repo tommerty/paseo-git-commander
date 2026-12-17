@@ -8,7 +8,7 @@ export const sizes = (theme: PluginTheme) => ({
   base: theme.fontSize?.base ?? 14,
 });
 
-const isHovered = (state: PressableStateCallbackType) =>
+export const isHovered = (state: PressableStateCallbackType) =>
   state.pressed || (state as { hovered?: boolean }).hovered === true;
 
 interface ButtonProps {

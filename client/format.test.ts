@@ -20,16 +20,21 @@ const clean: GitStatus = {
 };
 
 test.each<[Partial<GitStatus>, string, string]>([
-  [{}, "fetch", "Fetch"],
   [{ behind: 2 }, "pull", "Pull 2 commits"],
   [{ ahead: 1 }, "push", "Push 1 commit"],
   [{ ahead: 1, behind: 2 }, "sync", "Sync: pull 2, then push 1"],
   [{ remoteBranch: null }, "push", "Publish branch"],
-  [{ remoteBranch: null, hasRemote: false }, "fetch", "Fetch"],
-  [{ branch: null, ahead: 1 }, "fetch", "Fetch"],
   [{ ahead: 1, behind: 2, inProgress: "merge" }, "abort", "Abort merge"],
 ])("%j offers %s", (patch, action, label) => {
   expect(primaryAction({ ...clean, ...patch })).toMatchObject({ action, label });
+});
+
+test.each<[Partial<GitStatus>]>([
+  [{}],
+  [{ remoteBranch: null, hasRemote: false }],
+  [{ branch: null, ahead: 1 }],
+])("%j has no next step", (patch) => {
+  expect(primaryAction({ ...clean, ...patch })).toBeNull();
 });
 
 test("header label", () => {

@@ -1,9 +1,10 @@
 import type { PluginButtonContentProps } from "@getpaseo/plugin/client";
-import { useRpc, useWorkspaceLayout } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, useWorkspaceLayout } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { stashesRpc, statusRpc } from "../shared/contracts";
+import { gitSettings } from "../shared/settings";
 import { Changes } from "./changes";
 import { Branches, History, Stashes } from "./lists";
 import { ConfirmView, NoticeView } from "./notice";
@@ -20,7 +21,9 @@ const FRAME = { width: 418, height: 438, flexShrink: 1, minHeight: 0 } as const;
  */
 const SHEET_SHARE = 0.65;
 
-export function Dropdown({ theme, layout, workspaceId, close }: PluginButtonContentProps) {
+type DropdownProps = PluginButtonContentProps & { onOpenSettings(): void };
+
+export function Dropdown({ theme, layout, workspaceId, close, onOpenSettings }: DropdownProps) {
   const { colors } = theme;
   const { base } = sizes(theme);
   const { height: windowHeight } = useWindowDimensions();
@@ -30,7 +33,7 @@ export function Dropdown({ theme, layout, workspaceId, close }: PluginButtonCont
   const [choosingBranch, setChoosingBranch] = useState(false);
   const loadStatus = useRpc(statusRpc);
   const loadStashes = useRpc(stashesRpc);
-  const { data: status, error, refetch } = useQuery({
+  const { data: status, error, refetch, isFetchedAfterMount } = useQuery({
     queryKey: [workspaceId, "status"],
     queryFn: () => loadStatus({ workspaceId }),
     // Faster while something runs, so its progress shows.
@@ -43,6 +46,20 @@ export function Dropdown({ theme, layout, workspaceId, close }: PluginButtonCont
   const stashes = stashData?.stashes ?? [];
   const branch = status?.branch;
   useEffect(() => setChoosingBranch(false), [branch]);
+
+  const settings = useSettings(gitSettings);
+  const autoMessage = settings.status === "ready" ? settings.values.autoMessage : null;
+  const opening = useRef(true);
+  useEffect(() => {
+    if (!opening.current) return;
+    // Doing something else first means this is no longer the moment it opened.
+    if (git.busy || autoMessage === false) opening.current = false;
+    // Wait for a status read since it opened. The cached one can name files that are gone.
+    else if (autoMessage && status && isFetchedAfterMount && !status.operation && tab === "changes" && !notice) {
+      opening.current = false;
+      git.generateOnOpen(status);
+    }
+  });
 
   function openTab(panelId: string, params?: Record<string, string>) {
     workspaceLayout.open({ panelId, params }, { placement: { type: "beside" } });
@@ -135,6 +152,10 @@ export function Dropdown({ theme, layout, workspaceId, close }: PluginButtonCont
           status={status}
           git={git}
           onOpenBranches={() => setChoosingBranch((open) => !open)}
+          onOpenSettings={() => {
+            close();
+            onOpenSettings();
+          }}
         />
         {content}
       </>

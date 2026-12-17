@@ -1,7 +1,13 @@
-import type { PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
+import type { RpcInput } from "@getpaseo/plugin";
+import type {
+  PluginButtonContentProps,
+  PluginButtonRegistration,
+  PluginClientContext,
+} from "@getpaseo/plugin/client";
 import { Dropdown } from "./client/dropdown";
 import { headerLabel } from "./client/format";
 import { GitSettings } from "./client/settings";
+import { untilDone } from "./client/long-request";
 import { forget, setState } from "./client/store";
 import { remoteRpc, startRpc, type RemoteAction } from "./shared/contracts";
 
@@ -10,6 +16,8 @@ type Workspace = Directory["entries"][number];
 
 const subscribeToWorkspaces = (client: PluginClientContext) =>
   client.paseo.workspaces.list({ subscribe: {} });
+
+const SETTINGS_ID = "git";
 
 const COMMANDS: ReadonlyArray<{ action: RemoteAction; title: string; icon: string }> = [
   { action: "fetch", title: "Git: Fetch", icon: "RefreshCw" },
@@ -22,6 +30,11 @@ export default function contribute(client: PluginClientContext) {
   const buttons = new Map<string, { button: PluginButtonRegistration<string>; label: string }>();
   let directory: Directory | null = null;
   let stopped = false;
+
+  // One component for every button, so an open dropdown is not rebuilt.
+  function Content(props: PluginButtonContentProps) {
+    return <Dropdown {...props} onOpenSettings={() => client.openSettings(SETTINGS_ID)} />;
+  }
 
   function remove(workspaceId: string) {
     buttons.get(workspaceId)?.button.remove();
@@ -48,7 +61,7 @@ export default function contribute(client: PluginClientContext) {
           title: "Git Commander",
           icon: "GitBranch",
           label,
-          behavior: { kind: "popover", Content: Dropdown },
+          behavior: { kind: "popover", Content },
         },
       }) as PluginButtonRegistration<string>;
       buttons.set(workspace.id, { button, label });
@@ -81,7 +94,12 @@ export default function contribute(client: PluginClientContext) {
     .rpc(startRpc, {})
     .catch((error) => console.error("Git Commander could not start auto-fetch", error));
 
-  client.addSettingsScreen({ id: "git", title: "Git", icon: "GitBranch", Component: GitSettings });
+  client.addSettingsScreen({
+    id: SETTINGS_ID,
+    title: "Git",
+    icon: "GitBranch",
+    Component: GitSettings,
+  });
   for (const { action, title, icon } of COMMANDS)
     client.addCommandCenterItem({
       id: `git-${action}`,
@@ -91,7 +109,10 @@ export default function contribute(client: PluginClientContext) {
       async onSelect({ workspace, rpc }) {
         if (workspace.status === "running" && (action === "pull" || action === "sync"))
           throw new Error("An agent is running here. Use the Git button to confirm.");
-        const outcome = await rpc(remoteRpc, { workspaceId: workspace.id, action });
+        const outcome = await untilDone(
+          (input: RpcInput<typeof remoteRpc>) => rpc(remoteRpc, input),
+          { workspaceId: workspace.id, action },
+        );
         if (outcome.kind === "done") return;
         // The dropdown shows the choices the next time it opens.
         setState(workspace.id, { notice: { outcome, retry: { remote: action } } });

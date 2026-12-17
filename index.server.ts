@@ -4,12 +4,15 @@ import { changeStash, listBranches, listStashes, switchBranch } from "./server/b
 import { commit, discard, readHistory, undoLastCommit } from "./server/commit";
 import { fetchAll, fetchState } from "./server/fetch";
 import { findRepo, writing, type Repo } from "./server/git";
+import { awaitJob } from "./server/jobs";
+import { generateMessage, type Paseo } from "./server/message";
 import { readStatus } from "./server/status";
 import { abort, guarded, mergeAndResolve, sync } from "./server/sync";
 import {
   branchesRpc,
   commitRpc,
   discardRpc,
+  generateRpc,
   historyRpc,
   remoteRpc,
   startRpc,
@@ -28,7 +31,6 @@ export default function contribute(server: PluginServerContext) {
     return state.status === "ready" ? state.values : gitSettings.schema.parse({});
   };
 
-  type Paseo = Parameters<Parameters<typeof server.handle>[1]>[1]["paseo"];
   const directories = new Map<string, string>();
 
   async function repoOf(paseo: Paseo, workspaceId: string): Promise<Repo> {
@@ -72,8 +74,11 @@ export default function contribute(server: PluginServerContext) {
     return { ...(await readStatus(repo)), ...fetchState(repo) };
   });
 
-  server.handle(remoteRpc, ({ workspaceId, action }, { paseo }) =>
-    guarded(async () => {
+  const asJob = (job: string, task: () => ReturnType<typeof commit>) =>
+    awaitJob(job, () => guarded(task));
+
+  server.handle(remoteRpc, ({ job, workspaceId, action }, { paseo }) =>
+    asJob(job, async () => {
       const repo = await repoOf(paseo, workspaceId);
       if (action === "fetch")
         return writing(repo, "Fetching…", async () => {
@@ -87,8 +92,15 @@ export default function contribute(server: PluginServerContext) {
     }),
   );
 
-  server.handle(commitRpc, ({ workspaceId, ...input }, { paseo }) =>
-    guarded(async () => commit(await repoOf(paseo, workspaceId), input)),
+  server.handle(commitRpc, ({ job, workspaceId, ...input }, { paseo }) =>
+    asJob(job, async () => commit(await repoOf(paseo, workspaceId), input)),
+  );
+  server.handle(generateRpc, ({ job, ...input }, { paseo }) =>
+    awaitJob(job, async () => {
+      const { messageModel } = await readSettings();
+      const repo = await repoOf(paseo, input.workspaceId);
+      return generateMessage(paseo, repo, { ...input, chosen: messageModel });
+    }),
   );
   server.handle(undoRpc, async ({ workspaceId, sha }, { paseo }) =>
     undoLastCommit(await repoOf(paseo, workspaceId), sha),
@@ -102,8 +114,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(branchesRpc, async ({ workspaceId }, { paseo }) => ({
     branches: await listBranches(await repoOf(paseo, workspaceId)),
   }));
-  server.handle(switchRpc, ({ workspaceId, ...input }, { paseo }) =>
-    guarded(async () => switchBranch(await repoOf(paseo, workspaceId), input)),
+  server.handle(switchRpc, ({ job, workspaceId, ...input }, { paseo }) =>
+    asJob(job, async () => switchBranch(await repoOf(paseo, workspaceId), input)),
   );
   server.handle(stashesRpc, async ({ workspaceId }, { paseo }) => ({
     stashes: await listStashes(await repoOf(paseo, workspaceId)),
